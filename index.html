@@ -87,14 +87,30 @@ function parse(lines){
         const ni=s.findIndex((l,i)=>!used.has(i)&&l.top>=prev.bottom-hh(prev)*0.3);
         if(ni<0)break; const nx=s[ni];
         if(isKey(nx)||Math.abs(nx.left-baseLeft)>tol||nx.top-prev.bottom>hh(prev))break;
-        parts.push(nx.text); used.add(ni); prev=nx;
+        parts.push(nx.text); used.add(ni);
+        s.map((_,i)=>i).filter(i=>{const l=s[i];
+          return !used.has(i)&&!isKey(l)&&l.left>=nx.right-hh(nx)*0.5&&
+            Math.abs(cy(l)-cy(nx))<=Math.max(hh(l),hh(nx))*0.6;})
+          .sort((a,b)=>s[a].left-s[b].left).forEach(i=>{used.add(i);parts.push(s[i].text);});
+        prev=nx;
       }
     }
-    const v=clean(parts.join(" ")); if(v)found[key.t]=v;
+    let v=clean(parts.join(" "));
+    if(key.t==="Artikel-Nr."||key.t==="ChargenNr.")v=v.replace(/\s+/g,"");
+    if(v)found[key.t]=v;
   }
   const rest=s.filter((l,i)=>!used.has(i)&&!isKey(l));
   for(const l of rest){const m=l.text.match(/\b\d{9}\b/); if(m){found["Storage Unit"]=m[0];break;}}
-  const q=rest.find(l=>/^\d+\s?[A-Z]{2,3}$/.test(l.text.trim())); if(q)found["Množstvo"]=clean(q.text);
+  // Množstvo: nájdi "ST" a vezmi číslo pred ním (napr. "40 ST" -> "40")
+  for(const l of rest){const m=l.text.match(/\b(\d+)\s*ST\b/); if(m){found["Množstvo"]=m[1];break;}}
+  if(!found["Množstvo"]){
+    const st=rest.find(l=>l.text.trim()==="ST");
+    if(st){
+      const n=rest.filter(l=>/^\d+$/.test(l.text.trim())&&l.right<=st.left+hh(st)&&Math.abs(cy(l)-cy(st))<=hh(st)*0.8)
+        .sort((a,b)=>b.right-a.right)[0];
+      if(n)found["Množstvo"]=n.text.trim();
+    }
+  }
   return ["Artikel-Nr.","Bezeichnung","IdentNr.","ChargenNr.","Storage Unit","Množstvo"].map(n=>({label:n,value:found[n]||"",on:true}));
 }
 
