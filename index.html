@@ -97,6 +97,7 @@ function parse(lines){
     }
     let v=clean(parts.join(" "));
     if(key.t==="Artikel-Nr."||key.t==="ChargenNr.")v=v.replace(/\s+/g,"");
+    if(key.t==="IdentNr.")v=clean(v.replace(/[()\[\]{}|<>_~`'"]/g,"")).replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,"");
     if(v)found[key.t]=v;
   }
   const rest=s.filter((l,i)=>!used.has(i)&&!isKey(l));
