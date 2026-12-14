@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<title>Label QR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--fg:#1c1c1e;--mut:#6e6e73;--line:#d9d9de;--acc:#0a6cff;--accfg:#fff;--err:#c62828;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0e10;--card:#1c1c1f;--fg:#f2f2f5;--mut:#9a9aa2;--line:#3a3a40;--acc:#4c93ff;--accfg:#06142b;--err:#ff6b6b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0}
+p.sub{color:var(--mut);margin:0 0 16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.btn{flex:1;min-width:140px;text-align:center;padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.btn[aria-disabled="true"]{opacity:.5;pointer-events:none}
+input[type=file]{display:none}
+#status{min-height:24px;margin:4px 0 12px;color:var(--mut)}
+#status.err{color:var(--err)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px;display:flex;gap:12px;align-items:center}
+.card .f{flex:1;min-width:0}
+.card label.t{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:6px}
+.card input[type=text]{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit}
+.card input[type=checkbox]{width:20px;height:20px}
+.qr{width:112px;height:112px;flex:none;background:#fff;border-radius:6px;image-rendering:pixelated;cursor:pointer}
+.qr.off{visibility:hidden}
+#ov{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;z-index:9}
+#ov.on{display:flex}
+#ov img{width:min(86vw,60vh);height:min(86vw,60vh);background:#fff;image-rendering:pixelated;border-radius:8px}
+#ov h2{margin:0 0 12px;font-size:18px}
+#ov .v{margin-top:14px;font:600 20px ui-monospace,Menlo,monospace;word-break:break-all}
+#ov small{color:var(--mut);margin-top:10px}
+.note{color:var(--mut);font-size:13px;margin-top:20px}
+.credit{text-align:center;color:var(--mut);font-size:13px;margin:24px 0 8px}
+details{margin-top:12px;color:var(--mut);font-size:13px}
+pre{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Label QR</h1>
+  <p class="sub">Odfoť štítok, appka z neho vytvorí QR kód pre každý údaj.</p>
+  <div class="row">
+    <label class="btn pri" id="camBtn">Odfotiť štítok<input id="cam" type="file" accept="image/*" capture="environment"></label>
+    <label class="btn" id="galBtn">Z galérie<input id="gal" type="file" accept="image/*"></label>
+  </div>
+  <div id="status" role="status"></div>
+  <div id="list"></div>
+  <div class="row" id="after" hidden><button class="btn" id="reset">Nový štítok</button></div>
+  <button class="btn" id="manual" style="width:100%">Zadať údaje ručne</button>
+  <details id="dbg" hidden><summary>Surový text z OCR (na ladenie)</summary><pre id="raw"></pre></details>
+  <p class="note">Fotka sa spracuje len v tvojom prehliadači a nikam sa neposiela. Údaje pred skenovaním skontroluj, rozpoznanie textu môže urobiť chybu. Pri prvom čítaní sa stiahnu jazykové dáta (niekoľko MB), potrebuješ internet.</p>
+  <footer class="credit">Created by Lukas Zaslav</footer>
+</main>
+<div id="ov" role="dialog" aria-modal="true"><h2 id="ovT"></h2><img id="ovI" alt="QR kód"><div class="v" id="ovV"></div><small>Ťukni kdekoľvek pre zatvorenie</small></div>
+
+<script>
+/* ---------- Parser šablóny (port z Kotlin/Swift verzie) ---------- */
+const KEYS=[
+ {t:"Artikel-Nr.",re:/^\s*artikel\s*-?\s*nr\.?\s*:?\s*/i},
+ {t:"Bezeichnung",re:/^\s*bezeichnung\s*:?\s*/i},
+ {t:"IdentNr.",re:/^\s*ident\s*-?\s*nr\.?\s*:?\s*/i},
+ {t:"ChargenNr.",re:/^\s*chargen\s*-?\s*nr\.?\s*:?\s*/i}];
+const OTHER=/^\s*(datum\s*-?\s*index|index|datum|werker)\b/i;
+const isKey=l=>OTHER.test(l.text)||KEYS.some(k=>k.re.test(l.text));
+const clean=s=>s.replace(/\s+/g," ").trim();
+const cy=l=>(l.top+l.bottom)/2, hh=l=>l.bottom-l.top;
+
+function parse(lines){
+  const s=[...lines].sort((a,b)=>a.top-b.top||a.left-b.left);
+  const used=new Set(), found={};
+  for(const key of KEYS){
+    const ki=s.findIndex(l=>key.re.test(l.text)); if(ki<0)continue;
+    const kl=s[ki]; used.add(ki);
+    const parts=[kl.text.replace(key.re,"")];
+    const row=s.map((_,i)=>i).filter(i=>{const l=s[i];
+      return i!==ki&&!used.has(i)&&!isKey(l)&&l.left>=kl.right-hh(kl)*0.5&&
+        Math.abs(cy(l)-cy(kl))<=Math.max(hh(l),hh(kl))*0.6;}).sort((a,b)=>s[a].left-s[b].left);
+    row.forEach(i=>{used.add(i);parts.push(s[i].text);});
+    if(key.t==="Bezeichnung"&&row.length){
+      let prev=s[row[0]]; const tol=Math.max(hh(prev),15), baseLeft=prev.left;
+      for(;;){
+        const ni=s.findIndex((l,i)=>!used.has(i)&&l.top>=prev.bottom-hh(prev)*0.3);
+        if(ni<0)break; const nx=s[ni];
+        if(isKey(nx)||Math.abs(nx.left-baseLeft)>tol||nx.top-prev.bottom>hh(prev))break;
+        parts.push(nx.text); used.add(ni);
+        s.map((_,i)=>i).filter(i=>{const l=s[i];
+          return !used.has(i)&&!isKey(l)&&l.left>=nx.right-hh(nx)*0.5&&
+            Math.abs(cy(l)-cy(nx))<=Math.max(hh(l),hh(nx))*0.6;})
+          .sort((a,b)=>s[a].left-s[b].left).forEach(i=>{used.add(i);parts.push(s[i].text);});
+        prev=nx;
+      }
+    }
+    let v=clean(parts.join(" "));
+    if(key.t==="Artikel-Nr."||key.t==="ChargenNr.")v=v.replace(/\s+/g,"");
+    if(key.t==="IdentNr.")v=clean(v.replace(/[()\[\]{}|<>_~`'"]/g,"")).replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,"");
+    if(v)found[key.t]=v;
+  }
+  const rest=s.filter((l,i)=>!used.has(i)&&!isKey(l));
+  for(const l of rest){const m=l.text.match(/\b\d{9}\b/); if(m){found["Storage Unit"]=m[0];break;}}
+  // Množstvo: nájdi "ST" a vezmi číslo pred ním (napr. "40 ST" -> "40")
+  for(const l of rest){const m=l.text.match(/\b(\d+)\s*ST\b/); if(m){found["Množstvo"]=m[1];break;}}
+  if(!found["Množstvo"]){
+    const st=rest.find(l=>l.text.trim()==="ST");
+    if(st){
+      const n=rest.filter(l=>/^\d+$/.test(l.text.trim())&&l.right<=st.left+hh(st)&&Math.abs(cy(l)-cy(st))<=hh(st)*0.8)
+        .sort((a,b)=>b.right-a.right)[0];
+      if(n)found["Množstvo"]=n.text.trim();
+    }
+  }
+  return ["Artikel-Nr.","Bezeichnung","IdentNr.","ChargenNr.","Storage Unit","Množstvo"].map(n=>({label:n,value:found[n]||"",on:true}));
+}
+
+/* Slová z Tesseractu -> riadky/segmenty s polohou (rozdelené pri väčšej medzere) */
+function toLines(words){
+  const w=words.filter(x=>x.text&&x.text.trim()).map(x=>({t:x.text.trim(),l:x.bbox.x0,tp:x.bbox.y0,r:x.bbox.x1,b:x.bbox.y1}));
+  w.sort((a,b)=>(a.tp+a.b)-(b.tp+b.b));
+  const rows=[];
+  for(const x of w){
+    const c=(x.tp+x.b)/2,h=x.b-x.tp;
+    const r=rows.find(r=>Math.abs(r.c-c)<=Math.min(r.h,h)*0.6);
+    if(r){r.w.push(x);r.c=(r.c*(r.w.length-1)+c)/r.w.length;r.h=(r.h+h)/2;}else rows.push({c,h,w:[x]});
+  }
+  const out=[];
+  for(const r of rows){
+    r.w.sort((a,b)=>a.l-b.l);
+    let seg=[r.w[0]];
+    const flush=()=>{out.push({text:seg.map(x=>x.t).join(" "),left:seg[0].l,right:seg[seg.length-1].r,
+      top:Math.min(...seg.map(x=>x.tp)),bottom:Math.max(...seg.map(x=>x.b))});};
+    for(let i=1;i<r.w.length;i++){
+      const p=r.w[i-1],x=r.w[i];
+      const gap=x.l-p.r, lim=0.9*Math.min(p.b-p.tp,x.b-x.tp);
+      if(gap>lim){flush();seg=[x];}else seg.push(x);
+    }
+    flush();
+  }
+  return out;
+}
+
+/* ---------- OCR ---------- */
+async function prepare(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=new Image(); img.src=url; await img.decode();
+    const target=2400, s=Math.min(2,target/Math.max(img.naturalWidth,img.naturalHeight));
+    const c=document.createElement("canvas"); c.width=Math.round(img.naturalWidth*s); c.height=Math.round(img.naturalHeight*s);
+    const x=c.getContext("2d"); x.drawImage(img,0,0,c.width,c.height);
+    const d=x.getImageData(0,0,c.width,c.height), p=d.data;
+    for(let i=0;i<p.length;i+=4){
+      let g=0.299*p[i]+0.587*p[i+1]+0.114*p[i+2];
+      g=Math.max(0,Math.min(255,(g-128)*1.35+128)); p[i]=p[i+1]=p[i+2]=g;
+    }
+    x.putImageData(d,0,0); return c;
+  }finally{URL.revokeObjectURL(url);}
+}
+
+/* ---------- UI ---------- */
+if(window.qrcode&&qrcode.stringToBytesFuncs)qrcode.stringToBytes=qrcode.stringToBytesFuncs["UTF-8"];
+const $=id=>document.getElementById(id);
+let state=[];
+function setStatus(t,err){const s=$("status");s.textContent=t||"";s.className=err?"err":"";}
+function busy(b){["camBtn","galBtn","manual"].forEach(i=>$(i).setAttribute("aria-disabled",b?"true":"false"));}
+function qrUrl(t){try{const q=qrcode(0,"M");q.addData(t,"Byte");q.make();return q.createDataURL(8,4);}catch(e){return null;}}
+function updateQr(f,img){const u=f.on&&f.value.trim()?qrUrl(f.value):null;
+  if(u){img.src=u;img.classList.remove("off");}else{img.removeAttribute("src");img.classList.add("off");}}
+function render(){
+  const list=$("list"); list.textContent="";
+  state.forEach(f=>{
+    const card=document.createElement("div"); card.className="card";
+    const box=document.createElement("div"); box.className="f";
+    const lab=document.createElement("label"); lab.className="t";
+    const cb=document.createElement("input"); cb.type="checkbox"; cb.checked=f.on;
+    lab.append(cb,document.createTextNode(f.label));
+    const inp=document.createElement("input"); inp.type="text"; inp.value=f.value;
+    inp.autocomplete="off"; inp.autocapitalize="off"; inp.spellcheck=false;
+    box.append(lab,inp);
+    const img=document.createElement("img"); img.className="qr"; img.alt="QR "+f.label;
+    cb.onchange=()=>{f.on=cb.checked;updateQr(f,img);};
+    inp.oninput=()=>{f.value=inp.value;updateQr(f,img);};
+    img.onclick=()=>{if(img.src&&!img.classList.contains("off")){$("ovT").textContent=f.label;$("ovI").src=img.src;$("ovV").textContent=f.value;$("ov").classList.add("on");}};
+    card.append(box,img); list.append(card); updateQr(f,img);
+  });
+  $("after").hidden=!state.length; $("manual").hidden=!!state.length;
+}
+$("ov").onclick=()=>$("ov").classList.remove("on");
+
+async function handle(file){
+  if(!file)return;
+  busy(true); setStatus("Pripravujem obrázok…");
+  try{
+    const canvas=await prepare(file);
+    const res=await Tesseract.recognize(canvas,"deu",{logger:m=>{
+      if(m.status==="recognizing text")setStatus("Čítam štítok… "+Math.round(m.progress*100)+" %");
+      else if(m.status)setStatus("Pripravujem OCR (prvýkrát to trvá dlhšie)…");}});
+    const lines=toLines(res.data.words||[]);
+    $("raw").textContent=lines.map(l=>l.text).join("\n"); $("dbg").hidden=false;
+    state=parse(lines); render();
+    const got=state.filter(f=>f.value).length;
+    setStatus(got?"Skontroluj údaje, prípadne ich oprav. Ťuknutím na QR ho zväčšíš.":"Nenašli sa žiadne známe údaje. Skús fotku z rovnejšieho uhla a lepšieho svetla.",!got);
+  }catch(e){setStatus("Nepodarilo sa prečítať štítok: "+(e&&e.message||e),true);}
+  finally{busy(false);}
+}
+["cam","gal"].forEach(id=>$(id).addEventListener("change",e=>{const f=e.target.files[0];e.target.value="";handle(f);}));
+$("manual").onclick=()=>{state=parse([]);render();setStatus("");};
+$("reset").onclick=()=>{state=[];render();setStatus("");$("dbg").hidden=true;};
+render();
+</script>
+</body>
+</html>
